@@ -30,9 +30,10 @@ type Config struct {
 	// PolicyPath — the declarative state-machine + fund-ladder YAML (B2).
 	PolicyPath string
 
-	// TelegramChatID — the dedicated, loud break-glass alert channel, kept
-	// separate from routine swing-platform alerts.
-	TelegramChatID string
+	// Telegram alerting — the dedicated, loud break-glass channel, kept separate
+	// from routine swing-platform alerts. Both empty = log-only (shadow-safe).
+	TelegramBotToken string
+	TelegramChatID   string
 
 	// HealthPort — liveness/readiness endpoint.
 	HealthPort string
@@ -53,7 +54,8 @@ func Load() *Config {
 		StateDSN:   buildStateDSN(),
 		PolicyPath: env.String("POLICY_PATH", "config/policy.yaml"),
 
-		TelegramChatID: env.String("BREAKGLASS_TELEGRAM_CHAT_ID", ""),
+		TelegramBotToken: env.String("BREAKGLASS_TELEGRAM_BOT_TOKEN", ""),
+		TelegramChatID:   env.String("BREAKGLASS_TELEGRAM_CHAT_ID", ""),
 
 		HealthPort: env.String("HEALTH_PORT", "8080"),
 		LogLevel:   env.String("LOG_LEVEL", "info"),

@@ -15,6 +15,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/trogers1052/break-glass/internal/alert"
 	"github.com/trogers1052/break-glass/internal/config"
 	"github.com/trogers1052/break-glass/internal/evaluator"
 	"github.com/trogers1052/break-glass/internal/marketctx"
@@ -34,6 +35,7 @@ type Service struct {
 	reader  *marketctx.Reader
 	states  *store.StateStore
 	history *store.HistoryStore
+	alerter alert.Emitter
 	state   evaluator.State
 }
 
@@ -82,6 +84,14 @@ func (s *Service) Initialize(ctx context.Context) error {
 		}
 	} else {
 		log.Println("BREAKGLASS_PG_HOST not set — state-history audit disabled")
+	}
+
+	// Alert emitter — Telegram when configured, log-only otherwise (shadow-safe).
+	s.alerter = alert.New(s.cfg.TelegramBotToken, s.cfg.TelegramChatID)
+	if _, logOnly := s.alerter.(alert.LogEmitter); logOnly {
+		log.Println("alerts: log-only (Telegram not configured)")
+	} else {
+		log.Println("alerts: Telegram channel configured")
 	}
 
 	log.Printf("break-glass initialized — policy=%s (%d states), context_key=%s, state_key=%s",
@@ -141,6 +151,22 @@ func (s *Service) evaluateOnce(ctx context.Context) {
 			Detail:     map[string]any{"firing": dec.Firing, "crisis": dec.Crisis, "reasons": dec.Reasons},
 		}); err != nil {
 			log.Printf("audit append failed: %v", err)
+		}
+
+		// Emit an alert on any non-GREEN transition (info for AMBER, loud for RED/BLACK).
+		if dec.Alert != "none" {
+			if err := s.alerter.Emit(ctx, alert.Message{
+				Level:      dec.Alert,
+				State:      dec.State,
+				PrevState:  prev,
+				Allocation: dec.AllocationName,
+				Weights:    dec.Allocation,
+				Firing:     dec.Firing,
+				Crisis:     dec.Crisis,
+				Reasons:    dec.Reasons,
+			}); err != nil {
+				log.Printf("alert emit failed: %v", err)
+			}
 		}
 	} else {
 		log.Printf("state=%s target=%s | %v", dec.State, dec.AllocationName, dec.Reasons)
