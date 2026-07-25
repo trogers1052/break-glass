@@ -1,0 +1,78 @@
+package config
+
+import (
+	"fmt"
+
+	"github.com/trogers1052/trading-go-commons/env"
+)
+
+// Config holds all configuration for the break-glass service.
+//
+// The break-glass is the 401(k) defensive monitor: it consumes the shared
+// market:context (produced by context-service) and, per a declarative policy,
+// escalates GREEN → AMBER → RED → BLACK and emits a distinct, loud alert. This
+// is the B1 scaffold — the fields below define the seams; the consumer, state
+// machine, persistence, and alerting land in later backlog items (B2–B8).
+type Config struct {
+	// Redis — source of the market:context snapshot the state machine consumes.
+	RedisHost     string
+	RedisPort     int
+	RedisPassword string
+	RedisDB       int
+	ContextKey    string // market:context
+
+	// PostgreSQL — break-glass state history (optional). Empty StateDSN disables
+	// persistence; the service still evaluates and alerts, just without an audit
+	// trail. Opt-in via BREAKGLASS_PG_HOST.
+	StateDSN string
+
+	// PolicyPath — the declarative state-machine + fund-ladder YAML (B2).
+	PolicyPath string
+
+	// TelegramChatID — the dedicated, loud break-glass alert channel, kept
+	// separate from routine swing-platform alerts.
+	TelegramChatID string
+
+	// HealthPort — liveness/readiness endpoint.
+	HealthPort string
+
+	LogLevel string
+}
+
+// Load creates a Config from environment variables (env > default).
+func Load() *Config {
+	return &Config{
+		RedisHost:     env.String("REDIS_HOST", "localhost"),
+		RedisPort:     env.Int("REDIS_PORT", 6379),
+		RedisPassword: env.String("REDIS_PASSWORD", ""),
+		RedisDB:       env.Int("REDIS_DB", 0),
+		ContextKey:    env.String("REDIS_CONTEXT_KEY", "market:context"),
+
+		StateDSN:   buildStateDSN(),
+		PolicyPath: env.String("POLICY_PATH", "config/policy.yaml"),
+
+		TelegramChatID: env.String("BREAKGLASS_TELEGRAM_CHAT_ID", ""),
+
+		HealthPort: env.String("HEALTH_PORT", "8080"),
+		LogLevel:   env.String("LOG_LEVEL", "info"),
+	}
+}
+
+// buildStateDSN assembles a pgx keyword/value DSN from BREAKGLASS_PG_* env vars.
+// Returns "" when BREAKGLASS_PG_HOST is unset (state persistence disabled).
+// Keyword/value form avoids URL-encoding issues with special characters in the
+// password.
+func buildStateDSN() string {
+	host := env.String("BREAKGLASS_PG_HOST", "")
+	if host == "" {
+		return ""
+	}
+	return fmt.Sprintf("host=%s port=%d user=%s password=%s dbname=%s sslmode=%s",
+		host,
+		env.Int("BREAKGLASS_PG_PORT", 5432),
+		env.String("BREAKGLASS_PG_USER", "trader"),
+		env.String("BREAKGLASS_PG_PASSWORD", ""),
+		env.String("BREAKGLASS_PG_DB", "trading_platform"),
+		env.String("BREAKGLASS_PG_SSLMODE", "disable"),
+	)
+}

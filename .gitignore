@@ -1,0 +1,15 @@
+# Binaries (anchored so cmd/break-glass/ is NOT ignored)
+/break-glass
+dist/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary / coverage
+*.test
+*.out
+
+# Env
+.env
