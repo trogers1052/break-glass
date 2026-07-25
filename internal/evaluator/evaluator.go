@@ -26,9 +26,9 @@ const (
 // State is the carry-over between evaluations, tracking the persistence a RED
 // escalation requires. B4 persists it across restarts; B3 keeps it in memory.
 type State struct {
-	Name          string // last confirmed state
-	PendingName   string // candidate awaiting persistence confirmation
-	PendingCloses int    // consecutive evaluations the candidate has held
+	Name          string `json:"name"`                     // last confirmed state
+	PendingName   string `json:"pending_name,omitempty"`   // candidate awaiting persistence confirmation
+	PendingCloses int    `json:"pending_closes,omitempty"` // consecutive evaluations the candidate has held
 }
 
 // Decision is the output of one evaluation.

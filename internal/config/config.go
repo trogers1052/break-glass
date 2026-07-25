@@ -19,7 +19,8 @@ type Config struct {
 	RedisPort     int
 	RedisPassword string
 	RedisDB       int
-	ContextKey    string // market:context
+	ContextKey    string // market:context (read)
+	StateKey      string // breakglass:state (read/write)
 
 	// PostgreSQL — break-glass state history (optional). Empty StateDSN disables
 	// persistence; the service still evaluates and alerts, just without an audit
@@ -47,6 +48,7 @@ func Load() *Config {
 		RedisPassword: env.String("REDIS_PASSWORD", ""),
 		RedisDB:       env.Int("REDIS_DB", 0),
 		ContextKey:    env.String("REDIS_CONTEXT_KEY", "market:context"),
+		StateKey:      env.String("REDIS_STATE_KEY", "breakglass:state"),
 
 		StateDSN:   buildStateDSN(),
 		PolicyPath: env.String("POLICY_PATH", "config/policy.yaml"),

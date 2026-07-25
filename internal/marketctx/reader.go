@@ -11,18 +11,17 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// Reader fetches and parses market:context from Redis.
+// Reader fetches and parses market:context from Redis. It uses a client owned by
+// the caller (shared with the state store), so it does not open or close the
+// connection itself.
 type Reader struct {
 	client *redis.Client
 	key    string
 }
 
 // NewReader creates a Reader for the market:context stored at key.
-func NewReader(addr, password string, db int, key string) *Reader {
-	return &Reader{
-		client: redis.NewClient(&redis.Options{Addr: addr, Password: password, DB: db}),
-		key:    key,
-	}
+func NewReader(client *redis.Client, key string) *Reader {
+	return &Reader{client: client, key: key}
 }
 
 // Read fetches and parses market:context into a generic map. Returns (nil, nil)
@@ -42,9 +41,3 @@ func (r *Reader) Read(ctx context.Context) (map[string]any, error) {
 	}
 	return m, nil
 }
-
-// Ping verifies connectivity.
-func (r *Reader) Ping(ctx context.Context) error { return r.client.Ping(ctx).Err() }
-
-// Close releases the client.
-func (r *Reader) Close() error { return r.client.Close() }
