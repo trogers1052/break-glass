@@ -2,7 +2,10 @@ module github.com/trogers1052/break-glass
 
 go 1.25.0
 
-require github.com/trogers1052/trading-go-commons v0.4.0
+require (
+	github.com/trogers1052/trading-go-commons v0.4.0
+	gopkg.in/yaml.v3 v3.0.1
+)
 
 require (
 	github.com/beorn7/perks v1.0.1 // indirect
