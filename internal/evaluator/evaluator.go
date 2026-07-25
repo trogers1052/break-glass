@@ -47,26 +47,12 @@ type Decision struct {
 // Evaluate interprets ctx (a parsed market:context) against pol given the prior
 // state, and returns the decision plus the next carry-over state.
 func Evaluate(ctx map[string]any, pol *policy.Policy, prior State) (Decision, State) {
-	firing := map[string][]string{}
-	for tier, sigs := range pol.Signals {
-		for _, s := range sigs {
-			if evalSignal(ctx, s) {
-				firing[tier] = append(firing[tier], s.ID)
-			}
-		}
-	}
-	var crisis []string
-	for _, s := range pol.Crisis {
-		if evalSignal(ctx, s) {
-			crisis = append(crisis, s.ID)
-		}
-	}
-
-	tier1 := len(firing["tier1_primary"])
-	tier2 := len(firing["tier2_confirmation"])
-	tier3 := len(firing["tier3_corroboration"])
-	inCrisis := len(crisis) > 0
-	withinBuffer := priceWithinBuffer(ctx, pol.Evaluation.BufferPct)
+	sg := evalAllSignals(ctx, pol)
+	tier1, tier2, tier3 := sg.tier1, sg.tier2, sg.tier3
+	inCrisis := sg.inCrisis
+	withinBuffer := sg.withinBuffer
+	firing := sg.firing
+	crisis := sg.crisis
 
 	// Candidate state from the signals (before persistence).
 	candidate := StateGreen
@@ -126,6 +112,77 @@ func Evaluate(ctx map[string]any, pol *policy.Policy, prior State) (Decision, St
 	}
 	dec.Reasons = buildReasons(tier1, tier2, tier3, inCrisis, withinBuffer, candidate, confirmed, next.PendingCloses, persist)
 	return dec, next
+}
+
+// EvaluateCrisis runs the intra-week daily crisis check. It escalates to BLACK
+// when a broken trend (Tier-1) coincides with a crisis signal, but never
+// advances the weekly RED persistence clock nor changes GREEN/AMBER/RED — those
+// are decided only on the weekly close. The bool reports whether state changed.
+func EvaluateCrisis(ctx map[string]any, pol *policy.Policy, prior State) (Decision, State, bool) {
+	sg := evalAllSignals(ctx, pol)
+
+	if sg.tier1 >= 1 && sg.inCrisis && prior.Name != StateBlack {
+		next := prior
+		next.Name = StateBlack
+		allocName := allocationFor(pol, StateBlack)
+		dec := Decision{
+			State:          StateBlack,
+			Allocation:     pol.Allocations[allocName],
+			AllocationName: allocName,
+			Alert:          alertFor(pol, StateBlack),
+			Firing:         sg.firing,
+			Crisis:         sg.crisis,
+			WithinBuffer:   sg.withinBuffer,
+			Changed:        true,
+			Reasons:        []string{fmt.Sprintf("intra-week crisis: tier1=%d crisis=%d -> BLACK", sg.tier1, len(sg.crisis))},
+		}
+		return dec, next, true
+	}
+
+	// No intra-week escalation — leave the weekly state and counters untouched.
+	return Decision{
+		State:          prior.Name,
+		AllocationName: allocationFor(pol, prior.Name),
+		Firing:         sg.firing,
+		Crisis:         sg.crisis,
+		WithinBuffer:   sg.withinBuffer,
+	}, prior, false
+}
+
+// signals holds one evaluation of the policy's signal tiers against a context.
+type signals struct {
+	firing              map[string][]string
+	crisis              []string
+	tier1, tier2, tier3 int
+	inCrisis            bool
+	withinBuffer        bool
+}
+
+// evalAllSignals fires every policy signal against ctx and tallies the tiers.
+func evalAllSignals(ctx map[string]any, pol *policy.Policy) signals {
+	firing := map[string][]string{}
+	for tier, sigs := range pol.Signals {
+		for _, s := range sigs {
+			if evalSignal(ctx, s) {
+				firing[tier] = append(firing[tier], s.ID)
+			}
+		}
+	}
+	var crisis []string
+	for _, s := range pol.Crisis {
+		if evalSignal(ctx, s) {
+			crisis = append(crisis, s.ID)
+		}
+	}
+	return signals{
+		firing:       firing,
+		crisis:       crisis,
+		tier1:        len(firing["tier1_primary"]),
+		tier2:        len(firing["tier2_confirmation"]),
+		tier3:        len(firing["tier3_corroboration"]),
+		inCrisis:     len(crisis) > 0,
+		withinBuffer: priceWithinBuffer(ctx, pol.Evaluation.BufferPct),
+	}
 }
 
 // holdDuringPending decides what to report while a RED candidate awaits its
