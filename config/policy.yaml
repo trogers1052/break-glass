@@ -1,0 +1,189 @@
+# break-glass policy — 401(k) defensive market-regime monitor
+#
+# Single source of truth for the state machine and fund ladder. Consumed by the
+# B3 evaluator; the same file drives the B7 backtest so live and backtest can
+# never drift. `source` fields reference the market:context payload produced by
+# context-service.
+#
+# Design intent (see research/voya-401k-breakglass-spec-2026-07.html):
+#   - Fire on a TREND REVERSAL confirmed by STRESS, never on a routine dip.
+#   - Rare and high-conviction: target ~2-4 RED events per DECADE.
+#   - Never zero equity; re-entry is a first-class rule, not an afterthought.
+
+version: 1
+
+# --- Evaluation cadence & discipline ----------------------------------------
+evaluation:
+  basis: weekly_close        # evaluate on the Friday close...
+  crisis_check: daily        # ...except BLACK-level crises, checked daily
+  persistence_closes: 2      # RED requires the condition to hold N consecutive weekly closes
+  min_dwell_weeks: 4         # minimum weeks between reallocations (also respects 401k round-trip limits)
+  buffer_pct: 2.0            # +/-% band around the 200-day where no state change occurs
+  false_positive_budget_per_decade: [2, 4]  # design target; if RED fires more often, tighten Tier 2
+
+# --- Signal tiers ------------------------------------------------------------
+# The state machine references these by id. condition ops: is_true | is_false |
+# equals | in | not_in | less_than | greater_than.
+signals:
+  # Tier 1 — PRIMARY: the trend switch. Necessary for RED.
+  tier1_primary:
+    - id: sp500_below_200dma
+      source: sp500_trend.above_200
+      condition: is_false
+      description: "S&P 500 weekly close below its 200-day SMA"
+    - id: death_cross
+      source: sp500_trend.cross_state
+      condition: equals
+      value: DEATH
+      description: "50-day below 200-day (death cross)"
+
+  # Tier 2 — CONFIRMATION: independent market stress. >=1 required to reach RED.
+  tier2_confirmation:
+    - id: hy_spread_stressed
+      source: macro_signals.hy_level
+      condition: in
+      value: [WIDE, CRISIS]
+      description: "High-yield credit spread stressed"
+    - id: ig_spread_stressed
+      source: macro_signals.ig_level
+      condition: in
+      value: [WIDE, CRISIS]
+      description: "Investment-grade credit spread stressed"
+    - id: breadth_deteriorating
+      source: breadth.pct_above_200
+      condition: less_than
+      value: 50.0
+      description: "Fewer than 50% of the tracked universe above their 200-day"
+    - id: vix_backwardation
+      source: macro_signals.vix_term_state
+      condition: equals
+      value: BACKWARDATION
+      description: "VIX term structure inverted (acute near-term stress)"
+
+  # Tier 3 — CORROBORATION: slow macro. Never triggers alone; raises conviction
+  # and can push a fresh RED straight to the RED-2 target.
+  tier3_corroboration:
+    - id: yield_curve_uninverting
+      source: macro_signals.curve_state
+      condition: equals
+      value: NORMAL
+      description: "Yield curve re-steepening back to normal after inversion"
+    - id: sahm_triggered
+      source: macro_signals.sahm_triggered
+      condition: is_true
+      description: "Sahm Rule recession trigger"
+    - id: temperature_heating
+      source: capital_temperature.direction
+      condition: equals
+      value: HEATING
+      description: "Capital-temperature rising"
+
+# --- Crisis conditions (BLACK) ----------------------------------------------
+# Any of these, on top of a broken trend (RED), escalate to BLACK. May fire intra-week.
+crisis:
+  - id: hy_crisis
+    source: macro_signals.hy_level
+    condition: equals
+    value: CRISIS
+    description: "High-yield spread in crisis (>=7%)"
+  - id: vix_crisis
+    source: macro_signals.vix_level
+    condition: equals
+    value: CRISIS
+    description: "VIX in crisis (>35)"
+
+# --- State machine -----------------------------------------------------------
+states:
+  GREEN:
+    description: "Normal. Fully invested. Silent."
+    allocation: green
+    alert: none
+  AMBER:
+    description: "Watch. Stress building; no reallocation. Informational alert."
+    allocation: green
+    alert: info
+    enter_when:
+      any:
+        - price_within_buffer_of_200dma
+        - { tier: tier2_confirmation, min_firing: 1, trend_intact: true }
+  RED:
+    description: "Break glass. De-risk to RED-1."
+    allocation: red_1
+    alert: loud
+    enter_when:
+      all:
+        - { tier: tier1_primary, min_firing: 1 }
+        - { tier: tier2_confirmation, min_firing: 1 }
+      persist_closes: 2
+    escalate_to_red_2_when:
+      - { tier: tier3_corroboration, min_firing: 2 }  # deep macro agreement -> skip to RED-2 target
+  BLACK:
+    description: "Crisis. Max defensive (RED-2). May fire intra-week."
+    allocation: red_2
+    alert: loud
+    enter_when:
+      all:
+        - { in_state: RED }
+        - { group: crisis, min_firing: 1 }
+
+# --- Re-entry ----------------------------------------------------------------
+reentry:
+  # Trend AND stress must both clear — symmetric with the RED entry.
+  trigger:
+    all:
+      - id: trend_repair
+        source: sp500_trend.above_200
+        condition: is_true
+        description: "Weekly close back above the 200-day"
+      - id: stress_cleared
+        source: macro_signals.hy_level
+        condition: not_in
+        value: [WIDE, CRISIS]
+        description: "HY spread back below WIDE"
+  accelerator:
+    id: golden_cross
+    source: sp500_trend.cross_state
+    condition: equals
+    value: GOLDEN
+    description: "50-day back above 200-day pulls the re-entry schedule forward"
+  tranches: 3          # restore 1/3 of the de-risked amount per confirming weekly close
+  failsafe_months: 9   # in RED > N months with no BLACK -> false alarm, scale back toward GREEN
+
+# --- Fund ladder -------------------------------------------------------------
+# Target allocation (%) per state. Cut order is high-beta first (Small/Mid/EM ->
+# International -> Value -> Quality), encoded in the RED-1 -> RED-2 weights.
+# Never zero total equity. All three ladders must reference the same 10 funds.
+allocations:
+  green:
+    "Vanguard Total Intl Stock (9889)": 25
+    "Vanguard Value Index (8762)": 19
+    "Janus Henderson Balanced (3624)": 15
+    "MyCompass Conservative Ret (D375)": 10
+    "Fidelity Multi-Asset Index (2940)": 8
+    "PIMCO Income Fund (3524)": 7
+    "Franklin Small Cap Value (6594)": 6
+    "Hartford Core Equity (7902)": 5
+    "Vanguard Mid-Cap Index (0756)": 3
+    "American Funds New World (3491)": 2
+  red_1:
+    "Vanguard Total Intl Stock (9889)": 12
+    "Vanguard Value Index (8762)": 15
+    "Janus Henderson Balanced (3624)": 15
+    "MyCompass Conservative Ret (D375)": 22
+    "Fidelity Multi-Asset Index (2940)": 6
+    "PIMCO Income Fund (3524)": 22
+    "Franklin Small Cap Value (6594)": 2
+    "Hartford Core Equity (7902)": 4
+    "Vanguard Mid-Cap Index (0756)": 1
+    "American Funds New World (3491)": 1
+  red_2:
+    "Vanguard Total Intl Stock (9889)": 5
+    "Vanguard Value Index (8762)": 8
+    "Janus Henderson Balanced (3624)": 12
+    "MyCompass Conservative Ret (D375)": 33
+    "Fidelity Multi-Asset Index (2940)": 3
+    "PIMCO Income Fund (3524)": 36
+    "Franklin Small Cap Value (6594)": 0
+    "Hartford Core Equity (7902)": 3
+    "Vanguard Mid-Cap Index (0756)": 0
+    "American Funds New World (3491)": 0
