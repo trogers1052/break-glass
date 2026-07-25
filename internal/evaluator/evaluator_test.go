@@ -1,0 +1,157 @@
+package evaluator_test
+
+import (
+	"testing"
+
+	"github.com/trogers1052/break-glass/internal/evaluator"
+	"github.com/trogers1052/break-glass/internal/policy"
+)
+
+func loadPolicy(t *testing.T) *policy.Policy {
+	t.Helper()
+	p, err := policy.Load("../../config/policy.yaml")
+	if err != nil {
+		t.Fatalf("load policy: %v", err)
+	}
+	return p
+}
+
+// ctxMap builds a market:context-shaped map. JSON numbers are float64, so tests
+// use float64 to mirror what the Redis reader produces.
+func ctxMap(above200 bool, cross string, vs200 float64, hy, ig, vixLevel, vixTerm, curve string, sahm bool, breadth float64, tempDir string) map[string]any {
+	return map[string]any{
+		"sp500_trend": map[string]any{
+			"above_200":   above200,
+			"cross_state": cross,
+			"vs_sma_200":  vs200,
+		},
+		"macro_signals": map[string]any{
+			"hy_level":       hy,
+			"ig_level":       ig,
+			"vix_level":      vixLevel,
+			"vix_term_state": vixTerm,
+			"curve_state":    curve,
+			"sahm_triggered": sahm,
+		},
+		"breadth":             map[string]any{"pct_above_200": breadth},
+		"capital_temperature": map[string]any{"direction": tempDir},
+	}
+}
+
+func TestEvaluate_Green_CleanUptrend(t *testing.T) {
+	p := loadPolicy(t)
+	ctx := ctxMap(true, "GOLDEN", 8.0, "NORMAL", "NORMAL", "NORMAL", "CONTANGO", "NORMAL", false, 70, "STABLE")
+	dec, _ := evaluator.Evaluate(ctx, p, evaluator.State{Name: evaluator.StateGreen})
+	if dec.State != evaluator.StateGreen {
+		t.Errorf("state: got %s, want GREEN (%v)", dec.State, dec.Reasons)
+	}
+	if dec.AllocationName != "green" {
+		t.Errorf("allocation: got %s, want green", dec.AllocationName)
+	}
+	if dec.Alert != "none" {
+		t.Errorf("alert: got %s, want none", dec.Alert)
+	}
+}
+
+func TestEvaluate_Amber_WithinBuffer(t *testing.T) {
+	p := loadPolicy(t)
+	ctx := ctxMap(true, "GOLDEN", 1.5, "NORMAL", "NORMAL", "NORMAL", "CONTANGO", "NORMAL", false, 70, "STABLE")
+	dec, _ := evaluator.Evaluate(ctx, p, evaluator.State{Name: evaluator.StateGreen})
+	if dec.State != evaluator.StateAmber {
+		t.Errorf("state: got %s, want AMBER within buffer (%v)", dec.State, dec.Reasons)
+	}
+}
+
+func TestEvaluate_Amber_StressWithTrendIntact(t *testing.T) {
+	p := loadPolicy(t)
+	// Above the 200-day, but HY credit is stressed → watch, not break-glass.
+	ctx := ctxMap(true, "GOLDEN", 8.0, "WIDE", "NORMAL", "NORMAL", "CONTANGO", "NORMAL", false, 70, "STABLE")
+	dec, _ := evaluator.Evaluate(ctx, p, evaluator.State{Name: evaluator.StateGreen})
+	if dec.State != evaluator.StateAmber {
+		t.Errorf("state: got %s, want AMBER (%v)", dec.State, dec.Reasons)
+	}
+}
+
+func TestEvaluate_Red_RequiresPersistence(t *testing.T) {
+	p := loadPolicy(t)
+	// Trend broken (below 200 + death cross) AND credit stress → RED, but only
+	// after 2 consecutive closes.
+	ctx := ctxMap(false, "DEATH", -3.0, "WIDE", "WIDE", "NORMAL", "CONTANGO", "NORMAL", false, 45, "STABLE")
+
+	dec1, s1 := evaluator.Evaluate(ctx, p, evaluator.State{Name: evaluator.StateGreen})
+	if dec1.State == evaluator.StateRed {
+		t.Errorf("first close should NOT be RED yet (persistence), got %s", dec1.State)
+	}
+	if dec1.State != evaluator.StateAmber {
+		t.Errorf("first close should hold at AMBER, got %s", dec1.State)
+	}
+
+	dec2, _ := evaluator.Evaluate(ctx, p, s1)
+	if dec2.State != evaluator.StateRed {
+		t.Errorf("second consecutive close should confirm RED, got %s (%v)", dec2.State, dec2.Reasons)
+	}
+	if dec2.AllocationName != "red_1" {
+		t.Errorf("RED allocation: got %s, want red_1", dec2.AllocationName)
+	}
+	if dec2.Alert != "loud" {
+		t.Errorf("RED alert: got %s, want loud", dec2.Alert)
+	}
+}
+
+func TestEvaluate_Black_CrisisFiresImmediately(t *testing.T) {
+	p := loadPolicy(t)
+	// Broken trend + HY CRISIS → BLACK without waiting for persistence.
+	ctx := ctxMap(false, "DEATH", -5.0, "CRISIS", "CRISIS", "CRISIS", "BACKWARDATION", "NORMAL", true, 20, "HEATING")
+	dec, _ := evaluator.Evaluate(ctx, p, evaluator.State{Name: evaluator.StateGreen})
+	if dec.State != evaluator.StateBlack {
+		t.Errorf("state: got %s, want BLACK immediately (%v)", dec.State, dec.Reasons)
+	}
+	if dec.AllocationName != "red_2" {
+		t.Errorf("BLACK allocation: got %s, want red_2", dec.AllocationName)
+	}
+	if len(dec.Crisis) == 0 {
+		t.Error("expected crisis signals to be recorded")
+	}
+}
+
+func TestEvaluate_RedEscalatesToRed2_OnDeepMacroAgreement(t *testing.T) {
+	p := loadPolicy(t)
+	// RED condition + >=2 Tier-3 (curve un-inverting, Sahm, heating) → RED state
+	// but RED-2 target. Simulate an already-pending RED so it confirms this close.
+	ctx := ctxMap(false, "DEATH", -3.0, "WIDE", "NORMAL", "NORMAL", "CONTANGO", "NORMAL", true, 45, "HEATING")
+	prior := evaluator.State{Name: evaluator.StateAmber, PendingName: evaluator.StateRed, PendingCloses: 1}
+	dec, _ := evaluator.Evaluate(ctx, p, prior)
+	if dec.State != evaluator.StateRed {
+		t.Fatalf("state: got %s, want RED (%v)", dec.State, dec.Reasons)
+	}
+	if dec.AllocationName != "red_2" {
+		t.Errorf("escalated allocation: got %s, want red_2 (>=2 Tier-3)", dec.AllocationName)
+	}
+}
+
+func TestEvaluate_ReEntry_TrendRepairsToGreen(t *testing.T) {
+	p := loadPolicy(t)
+	// Coming from RED: trend back above 200-day and credit normal → GREEN.
+	ctx := ctxMap(true, "GOLDEN", 5.0, "NORMAL", "NORMAL", "NORMAL", "CONTANGO", "NORMAL", false, 65, "COOLING")
+	dec, _ := evaluator.Evaluate(ctx, p, evaluator.State{Name: evaluator.StateRed})
+	if dec.State != evaluator.StateGreen {
+		t.Errorf("state: got %s, want GREEN on re-entry (%v)", dec.State, dec.Reasons)
+	}
+	if !dec.Changed {
+		t.Error("expected Changed=true on RED->GREEN")
+	}
+}
+
+func TestEvaluate_MissingMacro_IsPermissive(t *testing.T) {
+	p := loadPolicy(t)
+	// No macro_signals block at all (context-service macro unavailable). Trend is
+	// fine, so no credit signals firing → GREEN, no panic.
+	ctx := map[string]any{
+		"sp500_trend": map[string]any{"above_200": true, "cross_state": "GOLDEN", "vs_sma_200": 6.0},
+		"breadth":     map[string]any{"pct_above_200": 60.0},
+	}
+	dec, _ := evaluator.Evaluate(ctx, p, evaluator.State{Name: evaluator.StateGreen})
+	if dec.State != evaluator.StateGreen {
+		t.Errorf("state: got %s, want GREEN with macro absent (%v)", dec.State, dec.Reasons)
+	}
+}
