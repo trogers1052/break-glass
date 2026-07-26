@@ -3,33 +3,38 @@ package main
 import (
 	"context"
 	"log"
+	"time"
 
 	"github.com/trogers1052/trading-go-commons/env"
 	"github.com/trogers1052/trading-go-commons/httpserver"
 
 	"github.com/trogers1052/break-glass/internal/config"
+	"github.com/trogers1052/break-glass/internal/health"
 	"github.com/trogers1052/break-glass/internal/service"
 )
 
 func main() {
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
 
-	// Health endpoint (liveness/readiness probe target).
+	// Liveness probe: the scheduler loop beats it every 30s, so /health returns
+	// 503 (not a false 200) if that loop dies or hangs.
+	probe := health.NewProbe(90 * time.Second)
+
 	healthPort := env.String("HEALTH_PORT", "8080")
-	healthServer := httpserver.NewHealthServer(":" + healthPort)
+	healthServer := health.NewServer(":"+healthPort, probe)
 	healthErrCh := healthServer.Start()
 	go func() {
 		if err := <-healthErrCh; err != nil {
 			log.Printf("Health server error: %v", err)
 		}
 	}()
-	log.Printf("Health endpoint: http://localhost:%s/health", healthPort)
+	log.Printf("Health endpoint (liveness): http://localhost:%s/health", healthPort)
 
 	// Load configuration.
 	cfg := config.Load()
 
 	// Create the break-glass service.
-	svc := service.New(cfg)
+	svc := service.New(cfg, probe)
 
 	// Context cancelled on SIGINT/SIGTERM.
 	signalCtx, stop := httpserver.SignalContext()
