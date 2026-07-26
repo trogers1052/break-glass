@@ -25,7 +25,19 @@ docker compose -f deploy/docker-compose.shadow.yml \
 ```
 
 The overlay joins the existing `projects_trading-network` (external) — it does **not** modify the
-main Pi compose. Telegram is intentionally unconfigured → **log-only**.
+main Pi compose.
+
+**Alerts:** the compose prefers a dedicated `BREAKGLASS_TELEGRAM_*` channel and, if that's unset,
+falls back to the platform's canonical `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` — so deploying **with
+`--env-file`** makes both state alerts and self-heal notices **loud** on the main ops channel.
+Deploy **without** `--env-file` (all three empty) to stay log-only.
+
+**Self-heal (autoheal):** an in-process guard pages and `exit(1)`s if the scheduler heartbeat goes
+stale (its loop wedged), and `restart: unless-stopped` recovers it. Every restart notifies; a Redis
+counter (`autoheal:break-glass:restarts`, 1h window) escalates to a crash-loop hard-page after
+`SELFHEAL_CHURN_LIMIT` (default 5) restarts. Disable with `SELFHEAL_ENABLED=false`. This is safe
+here because break-glass beats its probe from an unconditional 30s tick, so "stale" means *its own
+loop died* — never mere input starvation.
 
 ## Observe
 
@@ -67,15 +79,13 @@ Run ≥2 weeks and confirm:
 
 ## Go live
 
-Only after the above:
+Deploying with `--env-file` already routes alerts to the **canonical** ops channel (see Alerts,
+above). To move break-glass to its **own** channel instead:
 
-1. Create a **dedicated** Telegram bot + channel (separate from the swing-platform alerts).
-2. Add to `~/Projects/.env`: `BREAKGLASS_TELEGRAM_BOT_TOKEN=…` and `BREAKGLASS_TELEGRAM_CHAT_ID=…`.
-3. Uncomment those two lines in `docker-compose.shadow.yml`, then:
-   ```sh
-   docker compose -f deploy/docker-compose.shadow.yml --env-file /home/tsrjr426/Projects/.env up -d
-   ```
-   Startup should now log `alerts: Telegram channel configured`.
+1. Create a dedicated Telegram bot + channel (separate from the swing-platform alerts).
+2. Add to `~/Projects/.env`: `BREAKGLASS_TELEGRAM_BOT_TOKEN=…` and `BREAKGLASS_TELEGRAM_CHAT_ID=…`
+   — these take precedence over the canonical fallback automatically.
+3. Re-up: `docker compose -f deploy/docker-compose.shadow.yml --env-file /home/tsrjr426/Projects/.env up -d`.
 
 ## Rollback
 
