@@ -75,26 +75,31 @@ func TestEvaluate_Amber_StressWithTrendIntact(t *testing.T) {
 func TestEvaluate_Red_RequiresPersistence(t *testing.T) {
 	p := loadPolicy(t)
 	// Trend broken (below 200 + death cross) AND credit stress → RED, but only
-	// after 2 consecutive closes.
+	// after `persistence_closes` consecutive weekly closes.
 	ctx := ctxMap(false, "DEATH", -3.0, "WIDE", "WIDE", "NORMAL", "CONTANGO", "NORMAL", false, 45, "STABLE")
+	persist := p.Evaluation.PersistenceCloses
 
-	dec1, s1 := evaluator.Evaluate(ctx, p, evaluator.State{Name: evaluator.StateGreen})
-	if dec1.State == evaluator.StateRed {
-		t.Errorf("first close should NOT be RED yet (persistence), got %s", dec1.State)
-	}
-	if dec1.State != evaluator.StateAmber {
-		t.Errorf("first close should hold at AMBER, got %s", dec1.State)
+	st := evaluator.State{Name: evaluator.StateGreen}
+	var dec evaluator.Decision
+	for i := 1; i < persist; i++ { // the first persist-1 closes hold at AMBER
+		dec, st = evaluator.Evaluate(ctx, p, st)
+		if dec.State == evaluator.StateRed {
+			t.Fatalf("close %d should not be RED yet (persistence=%d)", i, persist)
+		}
+		if dec.State != evaluator.StateAmber {
+			t.Errorf("close %d should hold at AMBER, got %s", i, dec.State)
+		}
 	}
 
-	dec2, _ := evaluator.Evaluate(ctx, p, s1)
-	if dec2.State != evaluator.StateRed {
-		t.Errorf("second consecutive close should confirm RED, got %s (%v)", dec2.State, dec2.Reasons)
+	dec, _ = evaluator.Evaluate(ctx, p, st) // the persist-th close confirms RED
+	if dec.State != evaluator.StateRed {
+		t.Errorf("close %d should confirm RED, got %s (%v)", persist, dec.State, dec.Reasons)
 	}
-	if dec2.AllocationName != "red_1" {
-		t.Errorf("RED allocation: got %s, want red_1", dec2.AllocationName)
+	if dec.AllocationName != "red_1" {
+		t.Errorf("RED allocation: got %s, want red_1", dec.AllocationName)
 	}
-	if dec2.Alert != "loud" {
-		t.Errorf("RED alert: got %s, want loud", dec2.Alert)
+	if dec.Alert != "loud" {
+		t.Errorf("RED alert: got %s, want loud", dec.Alert)
 	}
 }
 
@@ -119,7 +124,8 @@ func TestEvaluate_RedEscalatesToRed2_OnDeepMacroAgreement(t *testing.T) {
 	// RED condition + >=2 Tier-3 (curve un-inverting, Sahm, heating) → RED state
 	// but RED-2 target. Simulate an already-pending RED so it confirms this close.
 	ctx := ctxMap(false, "DEATH", -3.0, "WIDE", "NORMAL", "NORMAL", "CONTANGO", "NORMAL", true, 45, "HEATING")
-	prior := evaluator.State{Name: evaluator.StateAmber, PendingName: evaluator.StateRed, PendingCloses: 1}
+	// One short of the persistence requirement, so this close confirms RED.
+	prior := evaluator.State{Name: evaluator.StateAmber, PendingName: evaluator.StateRed, PendingCloses: p.Evaluation.PersistenceCloses - 1}
 	dec, _ := evaluator.Evaluate(ctx, p, prior)
 	if dec.State != evaluator.StateRed {
 		t.Fatalf("state: got %s, want RED (%v)", dec.State, dec.Reasons)
@@ -131,14 +137,31 @@ func TestEvaluate_RedEscalatesToRed2_OnDeepMacroAgreement(t *testing.T) {
 
 func TestEvaluate_ReEntry_TrendRepairsToGreen(t *testing.T) {
 	p := loadPolicy(t)
-	// Coming from RED: trend back above 200-day and credit normal → GREEN.
+	// Coming from RED with the min-dwell already satisfied: trend back above the
+	// 200-day and credit normal → GREEN.
 	ctx := ctxMap(true, "GOLDEN", 5.0, "NORMAL", "NORMAL", "NORMAL", "CONTANGO", "NORMAL", false, 65, "COOLING")
-	dec, _ := evaluator.Evaluate(ctx, p, evaluator.State{Name: evaluator.StateRed})
+	prior := evaluator.State{Name: evaluator.StateRed, WeeksInState: 6}
+	dec, _ := evaluator.Evaluate(ctx, p, prior)
 	if dec.State != evaluator.StateGreen {
 		t.Errorf("state: got %s, want GREEN on re-entry (%v)", dec.State, dec.Reasons)
 	}
 	if !dec.Changed {
 		t.Error("expected Changed=true on RED->GREEN")
+	}
+}
+
+func TestEvaluate_MinDwell_HoldsDefensiveThroughWhipsaw(t *testing.T) {
+	p := loadPolicy(t)
+	// Trend has repaired (would be GREEN) but we're only 1 week into RED — the
+	// min-dwell must hold RED rather than whipsaw straight back out.
+	ctx := ctxMap(true, "GOLDEN", 5.0, "NORMAL", "NORMAL", "NORMAL", "CONTANGO", "NORMAL", false, 65, "COOLING")
+	prior := evaluator.State{Name: evaluator.StateRed, WeeksInState: 1}
+	dec, next := evaluator.Evaluate(ctx, p, prior)
+	if dec.State != evaluator.StateRed {
+		t.Errorf("should hold RED under min-dwell, got %s (%v)", dec.State, dec.Reasons)
+	}
+	if next.WeeksInState != 2 {
+		t.Errorf("WeeksInState should increment to 2, got %d", next.WeeksInState)
 	}
 }
 

@@ -29,6 +29,7 @@ type State struct {
 	Name          string `json:"name"`                     // last confirmed state
 	PendingName   string `json:"pending_name,omitempty"`   // candidate awaiting persistence confirmation
 	PendingCloses int    `json:"pending_closes,omitempty"` // consecutive evaluations the candidate has held
+	WeeksInState  int    `json:"weeks_in_state,omitempty"` // evaluations spent in the current confirmed state
 }
 
 // Decision is the output of one evaluation.
@@ -89,6 +90,21 @@ func Evaluate(ctx map[string]any, pol *policy.Policy, prior State) (Decision, St
 		next.PendingName = ""
 		next.PendingCloses = 0
 	}
+
+	// Min-dwell hysteresis: once defensive (RED/BLACK), don't de-escalate until
+	// the minimum dwell has elapsed. This merges 200-day whipsaw into a single
+	// episode and enforces the spec's minimum gap between reallocations.
+	// Escalation (getting more defensive) is always allowed immediately.
+	if isDefensive(prior.Name) && severity(confirmed) < severity(prior.Name) &&
+		prior.WeeksInState < pol.Evaluation.MinDwellWeeks {
+		confirmed = prior.Name
+	}
+
+	if confirmed == prior.Name {
+		next.WeeksInState = prior.WeeksInState + 1
+	} else {
+		next.WeeksInState = 1
+	}
 	next.Name = confirmed
 
 	// Escalation: a confirmed RED with deep macro agreement (>=2 Tier-3) takes the
@@ -124,6 +140,7 @@ func EvaluateCrisis(ctx map[string]any, pol *policy.Policy, prior State) (Decisi
 	if sg.tier1 >= 1 && sg.inCrisis && prior.Name != StateBlack {
 		next := prior
 		next.Name = StateBlack
+		next.WeeksInState = 1 // entering BLACK fresh
 		allocName := allocationFor(pol, StateBlack)
 		dec := Decision{
 			State:          StateBlack,
@@ -195,6 +212,24 @@ func holdDuringPending(prior string) string {
 	default:
 		return StateAmber
 	}
+}
+
+// severity orders the states so hysteresis can tell escalation from de-escalation.
+func severity(name string) int {
+	switch name {
+	case StateBlack:
+		return 3
+	case StateRed:
+		return 2
+	case StateAmber:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func isDefensive(name string) bool {
+	return name == StateRed || name == StateBlack
 }
 
 func allocationFor(pol *policy.Policy, state string) string {

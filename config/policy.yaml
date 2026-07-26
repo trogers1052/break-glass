@@ -16,7 +16,7 @@ version: 1
 evaluation:
   basis: weekly_close        # evaluate on the Friday close...
   crisis_check: daily        # ...except BLACK-level crises, checked daily
-  persistence_closes: 2      # RED requires the condition to hold N consecutive weekly closes
+  persistence_closes: 3      # RED requires the condition to hold N consecutive weekly closes (tuned via B7 backtest)
   min_dwell_weeks: 4         # minimum weeks between reallocations (also respects 401k round-trip limits)
   buffer_pct: 2.0            # +/-% band around the 200-day where no state change occurs
   false_positive_budget_per_decade: [2, 4]  # design target; if RED fires more often, tighten Tier 2
