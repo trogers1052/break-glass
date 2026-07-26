@@ -35,6 +35,14 @@ type Config struct {
 	TelegramBotToken string
 	TelegramChatID   string
 
+	// Scheduling (B6). The weekly full evaluation runs on WeeklyEvalDay at
+	// WeeklyEvalTime; the daily intra-week crisis check runs at DailyCrisisTime.
+	// Times are HH:MM in EvalTimezone.
+	EvalTimezone    string
+	WeeklyEvalDay   string
+	WeeklyEvalTime  string
+	DailyCrisisTime string
+
 	// HealthPort — liveness/readiness endpoint.
 	HealthPort string
 
@@ -56,6 +64,11 @@ func Load() *Config {
 
 		TelegramBotToken: env.String("BREAKGLASS_TELEGRAM_BOT_TOKEN", ""),
 		TelegramChatID:   env.String("BREAKGLASS_TELEGRAM_CHAT_ID", ""),
+
+		EvalTimezone:    env.String("EVAL_TIMEZONE", "America/New_York"),
+		WeeklyEvalDay:   env.String("WEEKLY_EVAL_DAY", "Friday"),
+		WeeklyEvalTime:  env.String("WEEKLY_EVAL_TIME", "16:15"),
+		DailyCrisisTime: env.String("DAILY_CRISIS_TIME", "16:30"),
 
 		HealthPort: env.String("HEALTH_PORT", "8080"),
 		LogLevel:   env.String("LOG_LEVEL", "info"),

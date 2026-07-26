@@ -155,3 +155,47 @@ func TestEvaluate_MissingMacro_IsPermissive(t *testing.T) {
 		t.Errorf("state: got %s, want GREEN with macro absent (%v)", dec.State, dec.Reasons)
 	}
 }
+
+// ---- EvaluateCrisis (B6 intra-week check) ---------------------------------
+
+func TestEvaluateCrisis_EscalatesToBlack(t *testing.T) {
+	p := loadPolicy(t)
+	// Broken trend + HY CRISIS mid-week -> BLACK immediately.
+	ctx := ctxMap(false, "DEATH", -4.0, "CRISIS", "NORMAL", "NORMAL", "CONTANGO", "NORMAL", false, 40, "STABLE")
+	dec, next, fired := evaluator.EvaluateCrisis(ctx, p, evaluator.State{Name: evaluator.StateRed})
+	if !fired {
+		t.Fatal("expected the crisis check to fire")
+	}
+	if dec.State != evaluator.StateBlack || next.Name != evaluator.StateBlack {
+		t.Errorf("expected BLACK, got dec=%s next=%s", dec.State, next.Name)
+	}
+	if dec.AllocationName != "red_2" {
+		t.Errorf("BLACK allocation: got %s, want red_2", dec.AllocationName)
+	}
+}
+
+func TestEvaluateCrisis_NoCrisis_LeavesStateAndCountersUntouched(t *testing.T) {
+	p := loadPolicy(t)
+	// Trend broken, credit stressed, but no CRISIS: the daily check must NOT
+	// advance the weekly RED clock or change state.
+	ctx := ctxMap(false, "DEATH", -3.0, "WIDE", "WIDE", "NORMAL", "CONTANGO", "NORMAL", false, 45, "STABLE")
+	prior := evaluator.State{Name: evaluator.StateAmber, PendingName: evaluator.StateRed, PendingCloses: 1}
+	dec, next, fired := evaluator.EvaluateCrisis(ctx, p, prior)
+	if fired {
+		t.Error("no crisis -> should not fire")
+	}
+	if next != prior {
+		t.Errorf("state/counters must be untouched: got %+v, want %+v", next, prior)
+	}
+	if dec.State != evaluator.StateAmber {
+		t.Errorf("state: got %s, want unchanged AMBER", dec.State)
+	}
+}
+
+func TestEvaluateCrisis_AlreadyBlack_DoesNotRefire(t *testing.T) {
+	p := loadPolicy(t)
+	ctx := ctxMap(false, "DEATH", -5.0, "CRISIS", "CRISIS", "CRISIS", "BACKWARDATION", "NORMAL", true, 15, "HEATING")
+	if _, _, fired := evaluator.EvaluateCrisis(ctx, p, evaluator.State{Name: evaluator.StateBlack}); fired {
+		t.Error("already BLACK -> crisis check should not re-fire")
+	}
+}

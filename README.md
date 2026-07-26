@@ -16,20 +16,21 @@ market data itself; all sensing is `context-service`'s job.
 > Architecture: sensor plane (`context-service`) → policy planes (`decision-engine` for swing,
 > `break-glass` for retirement).
 
-## Status — B1 scaffold
+## Status
 
-This is the service skeleton only: lifecycle (`Initialize/Start/Stop`), config loader, health
-endpoint, Docker + multi-arch CI. **No policy evaluation yet.** Remaining backlog:
+Functionally complete: it reads `market:context`, evaluates the policy on the real schedule, and
+persists / audits / alerts on transitions. What remains is validation, not new capability.
 
-| Item | What |
-|------|------|
-| **B2** | Declarative policy YAML (state transitions + fund ladder) |
-| **B3** | State-machine evaluator (reads `market:context`) |
-| **B4** | State + audit persistence (Redis + Postgres) |
-| **B5** | Alert emitter → distinct Telegram channel |
-| **B6** | Scheduling (weekly Fri-close + daily crisis check) |
-| **B7** | Backtest evaluator (2000/08/20/22) reading the same YAML |
-| **B8** | Shadow mode ≥ 2 weeks before it alerts for real |
+| Item | What | Status |
+|------|------|--------|
+| **B1** | Scaffold (lifecycle, config, health, Docker + CI) | ✅ |
+| **B2** | Declarative policy YAML (state transitions + fund ladder) | ✅ |
+| **B3** | State-machine evaluator (reads `market:context`) | ✅ |
+| **B4** | State + audit persistence (Redis + Postgres) | ✅ |
+| **B5** | Alert emitter → distinct Telegram channel | ✅ |
+| **B6** | Scheduling (weekly Fri-close + daily crisis check) | ✅ |
+| **B7** | Backtest evaluator (2000/08/20/22) reading the same YAML | — |
+| **B8** | Shadow mode ≥ 2 weeks before it alerts for real | — |
 
 ## Run
 
