@@ -32,9 +32,11 @@ type Message struct {
 	Reasons    []string
 }
 
-// Emitter delivers a Message.
+// Emitter delivers a Message, and (via EmitText) a plain operational line that
+// is not a fund-weight state alert — e.g. a self-heal restart notice.
 type Emitter interface {
 	Emit(ctx context.Context, m Message) error
+	EmitText(ctx context.Context, text string) error
 }
 
 // New returns a Telegram emitter when both token and chatID are set, otherwise a
@@ -52,6 +54,12 @@ type LogEmitter struct{}
 // Emit logs the rendered alert.
 func (LogEmitter) Emit(_ context.Context, m Message) error {
 	log.Printf("[ALERT %s] (log-only; no Telegram configured)\n%s", strings.ToUpper(m.Level), Format(m))
+	return nil
+}
+
+// EmitText logs a plain operational line.
+func (LogEmitter) EmitText(_ context.Context, text string) error {
+	log.Printf("[ALERT] (log-only; no Telegram configured) %s", text)
 	return nil
 }
 
@@ -74,9 +82,19 @@ func newTelegram(token, chatID, baseURL string) *Telegram {
 
 // Emit sends the rendered alert to the configured chat.
 func (t *Telegram) Emit(ctx context.Context, m Message) error {
+	return t.send(ctx, Format(m))
+}
+
+// EmitText sends a plain operational line to the configured chat.
+func (t *Telegram) EmitText(ctx context.Context, text string) error {
+	return t.send(ctx, text)
+}
+
+// send posts a raw text message to the Bot API.
+func (t *Telegram) send(ctx context.Context, text string) error {
 	payload, err := json.Marshal(map[string]string{
 		"chat_id": t.chatID,
-		"text":    Format(m),
+		"text":    text,
 	})
 	if err != nil {
 		return err

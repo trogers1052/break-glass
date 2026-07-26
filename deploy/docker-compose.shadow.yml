@@ -34,10 +34,11 @@ services:
       BREAKGLASS_PG_PASSWORD: ${POSTGRES_PASSWORD:-}
       BREAKGLASS_PG_DB: ${POSTGRES_DB:-trading_platform}
 
-      # --- Alerts: DELIBERATELY UNSET -> log-only (shadow-safe). ---
-      # Wire these two ONLY after shadow validation to go live:
-      # BREAKGLASS_TELEGRAM_BOT_TOKEN: ${BREAKGLASS_TELEGRAM_BOT_TOKEN:-}
-      # BREAKGLASS_TELEGRAM_CHAT_ID:   ${BREAKGLASS_TELEGRAM_CHAT_ID:-}
+      # --- Alerts: prefer a dedicated break-glass channel, else fall back to the
+      #     platform's canonical bot so state alerts AND self-heal notices page.
+      #     All three empty (no --env-file) => log-only (shadow-safe). ---
+      BREAKGLASS_TELEGRAM_BOT_TOKEN: ${BREAKGLASS_TELEGRAM_BOT_TOKEN:-${TELEGRAM_BOT_TOKEN:-}}
+      BREAKGLASS_TELEGRAM_CHAT_ID: ${BREAKGLASS_TELEGRAM_CHAT_ID:-${TELEGRAM_CHAT_ID:-}}
 
       # --- Schedule (spec defaults) ---
       EVAL_TIMEZONE: America/New_York

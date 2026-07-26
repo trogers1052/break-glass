@@ -46,6 +46,14 @@ type Config struct {
 	// HealthPort — liveness/readiness endpoint.
 	HealthPort string
 
+	// Self-heal (autoheal): when the liveness heartbeat goes stale the process
+	// pages Telegram and exits(1) so `restart: unless-stopped` recovers it.
+	SelfHealEnabled      bool
+	SelfHealCheckSeconds int // freshness poll cadence
+	SelfHealChurnLimit   int // restarts within the window before escalating
+	SelfHealChurnMinutes int // rolling window for the churn count
+	SelfHealChurnKey     string
+
 	LogLevel string
 }
 
@@ -71,7 +79,14 @@ func Load() *Config {
 		DailyCrisisTime: env.String("DAILY_CRISIS_TIME", "16:30"),
 
 		HealthPort: env.String("HEALTH_PORT", "8080"),
-		LogLevel:   env.String("LOG_LEVEL", "info"),
+
+		SelfHealEnabled:      env.Bool("SELFHEAL_ENABLED", true),
+		SelfHealCheckSeconds: env.Int("SELFHEAL_CHECK_SECONDS", 15),
+		SelfHealChurnLimit:   env.Int("SELFHEAL_CHURN_LIMIT", 5),
+		SelfHealChurnMinutes: env.Int("SELFHEAL_CHURN_WINDOW_MINUTES", 60),
+		SelfHealChurnKey:     env.String("SELFHEAL_CHURN_KEY", "autoheal:break-glass:restarts"),
+
+		LogLevel: env.String("LOG_LEVEL", "info"),
 	}
 }
 
