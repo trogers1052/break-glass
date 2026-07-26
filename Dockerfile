@@ -24,8 +24,9 @@ WORKDIR /app
 # Install CA certificates for HTTPS
 RUN apk add --no-cache ca-certificates tzdata
 
-# Copy binary from builder
+# Copy binary + the declarative policy (the service reads config/policy.yaml at startup)
 COPY --from=builder /app/break-glass .
+COPY --from=builder /app/config ./config
 
 # Run as non-root user
 RUN adduser -D -g '' appuser
