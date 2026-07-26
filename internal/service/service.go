@@ -20,15 +20,20 @@ import (
 	"github.com/trogers1052/break-glass/internal/alert"
 	"github.com/trogers1052/break-glass/internal/config"
 	"github.com/trogers1052/break-glass/internal/evaluator"
+	"github.com/trogers1052/break-glass/internal/health"
 	"github.com/trogers1052/break-glass/internal/marketctx"
 	"github.com/trogers1052/break-glass/internal/policy"
 	"github.com/trogers1052/break-glass/internal/schedule"
 	"github.com/trogers1052/break-glass/internal/store"
 )
 
+// heartbeatInterval is how often the scheduler loop beats the liveness probe.
+const heartbeatInterval = 30 * time.Second
+
 // Service is the break-glass orchestrator.
 type Service struct {
 	cfg     *config.Config
+	probe   *health.Probe
 	policy  *policy.Policy
 	redis   *redis.Client
 	reader  *marketctx.Reader
@@ -46,9 +51,16 @@ type Service struct {
 	dailyM    int
 }
 
-// New creates a break-glass Service.
-func New(cfg *config.Config) *Service {
-	return &Service{cfg: cfg, state: evaluator.State{Name: evaluator.StateGreen}}
+// New creates a break-glass Service. probe may be nil (liveness disabled).
+func New(cfg *config.Config, probe *health.Probe) *Service {
+	return &Service{cfg: cfg, probe: probe, state: evaluator.State{Name: evaluator.StateGreen}}
+}
+
+// beat records a liveness heartbeat if a probe is wired.
+func (s *Service) beat() {
+	if s.probe != nil {
+		s.probe.Beat()
+	}
 }
 
 // Initialize loads the policy, parses the schedule, connects Redis, resumes
@@ -140,10 +152,17 @@ func (s *Service) Start(ctx context.Context) error {
 	daily := time.NewTimer(time.Until(schedule.NextDaily(now, s.dailyH, s.dailyM, s.loc)))
 	defer daily.Stop()
 
+	// Liveness heartbeat: beats every interval so /health goes stale (503) if
+	// this loop ever dies or hangs.
+	heartbeat := time.NewTicker(heartbeatInterval)
+	defer heartbeat.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-heartbeat.C:
+			s.beat()
 		case <-weekly.C:
 			s.fullEvaluate(ctx)
 			weekly.Reset(time.Until(schedule.NextWeekly(time.Now(), s.weeklyDay, s.weeklyH, s.weeklyM, s.loc)))
