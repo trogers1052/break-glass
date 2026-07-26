@@ -30,7 +30,7 @@ persists / audits / alerts on transitions. What remains is validation, not new c
 | **B5** | Alert emitter → distinct Telegram channel | ✅ |
 | **B6** | Scheduling (weekly Fri-close + daily crisis check) | ✅ |
 | **B7** | Backtest evaluator (2000/08/20/22) reading the same YAML | ✅ |
-| **B8** | Shadow mode ≥ 2 weeks before it alerts for real | — |
+| **B8** | Shadow mode ≥ 2 weeks before it alerts for real | 🚀 deploy-ready — see [`deploy/`](deploy/SHADOW_DEPLOY.md) |
 
 ### Backtest
 
