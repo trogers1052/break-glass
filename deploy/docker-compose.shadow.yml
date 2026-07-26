@@ -1,0 +1,58 @@
+# Shadow deployment of break-glass on the Raspberry Pi.
+#
+# An overlay compose: it joins the EXISTING projects_trading-network so it can
+# read market:context from redis and write its audit trail to trading-db, WITHOUT
+# touching the main Pi compose. It runs shadow-safe by design — Telegram is left
+# unconfigured, so every decision is log-only.
+#
+# Run on the Pi (env supplies REDIS_PASSWORD / POSTGRES_* from ~/Projects/.env):
+#
+#   docker compose -f deploy/docker-compose.shadow.yml \
+#       --env-file /home/tsrjr426/Projects/.env up -d
+#
+# See deploy/SHADOW_DEPLOY.md for the full runbook.
+
+services:
+  break-glass:
+    image: ghcr.io/trogers1052/break-glass:latest
+    container_name: break-glass
+    restart: unless-stopped
+    pull_policy: always
+    environment:
+      # --- market:context source (read-only) ---
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_DB: "0"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_CONTEXT_KEY: market:context
+      REDIS_STATE_KEY: breakglass:state
+
+      # --- Postgres audit trail (ON in shadow, so decisions are inspectable) ---
+      BREAKGLASS_PG_HOST: trading-db
+      BREAKGLASS_PG_PORT: "5432"
+      BREAKGLASS_PG_USER: ${POSTGRES_USER:-trader}
+      BREAKGLASS_PG_PASSWORD: ${POSTGRES_PASSWORD:-}
+      BREAKGLASS_PG_DB: ${POSTGRES_DB:-trading_platform}
+
+      # --- Alerts: DELIBERATELY UNSET -> log-only (shadow-safe). ---
+      # Wire these two ONLY after shadow validation to go live:
+      # BREAKGLASS_TELEGRAM_BOT_TOKEN: ${BREAKGLASS_TELEGRAM_BOT_TOKEN:-}
+      # BREAKGLASS_TELEGRAM_CHAT_ID:   ${BREAKGLASS_TELEGRAM_CHAT_ID:-}
+
+      # --- Schedule (spec defaults) ---
+      EVAL_TIMEZONE: America/New_York
+      WEEKLY_EVAL_DAY: Friday
+      WEEKLY_EVAL_TIME: "16:15"
+      DAILY_CRISIS_TIME: "16:30"
+
+      HEALTH_PORT: "8080"
+      LOG_LEVEL: info
+    networks:
+      - trading-network
+
+# The main Pi stack creates this network as <project>_trading-network; join it
+# as external so this overlay never redefines or disturbs it.
+networks:
+  trading-network:
+    external: true
+    name: projects_trading-network
